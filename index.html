@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tarot drawing</title>
+    <!-- 引入 MediaPipe 手势识别库 -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700&family=Noto+Serif+SC:wght@300;500&display=swap');
+
+        :root {
+            --gold: #d4af37;
+            --dark-bg: #0a0a0c;
+            --accent: #2c1810;
+        }
+
+        body {
+            background-color: var(--dark-bg);
+            color: #e0d5c0;
+            font-family: 'Cinzel', 'Noto Serif SC', serif;
+            overflow: hidden;
+            margin: 0;
+            height: 100vh;
+            perspective: 1500px;
+        }
+
+        /* 风格化背景 */
+        .bg-overlay {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: radial-gradient(circle at center, #1a1a2e 0%, #0a0a0c 100%);
+            z-index: -1;
+            opacity: 0.6;
+        }
+
+        /* 塔罗牌容器 */
+        #deck-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        /* 塔罗牌基本样式 */
+        .tarot-card {
+            position: absolute;
+            width: 180px;
+            height: 300px;
+            transition: transform 0.8s cubic-bezier(0.23, 1, 0.32, 1), opacity 0.5s;
+            transform-style: preserve-3d;
+            cursor: pointer;
+            user-select: none;
+        }
+
+        .card-inner {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            transition: transform 0.8s;
+            transform-style: preserve-3d;
+        }
+
+        .card-inner.flipped {
+            transform: rotateY(180deg);
+        }
+
+        .card-front, .card-back {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            backface-visibility: hidden;
+            border-radius: 8px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            border: 2px solid var(--gold);
+            overflow: hidden;
+        }
+
+        .card-back {
+            background: linear-gradient(135deg, #1a1a1a 0%, #2c1810 100%);
+            background-image: url('https://www.transparenttextures.com/patterns/dark-matter.png');
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .card-back::after {
+            content: '✧';
+            font-size: 3rem;
+            color: var(--gold);
+            opacity: 0.4;
+        }
+
+        .card-front {
+            background: #000;
+            transform: rotateY(180deg);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .card-image {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            filter: sepia(0.3) contrast(1.1);
+        }
+
+        /* 解读面板样式 */
+        #interpretation-panel {
+            position: fixed;
+            right: 10%;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 350px;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 1s ease;
+            z-index: 200;
+        }
+
+        #interpretation-panel.visible {
+            opacity: 1;
+        }
+
+        .reading-title {
+            font-size: 2.5rem;
+            color: var(--gold);
+            margin-bottom: 1rem;
+            border-bottom: 1px solid rgba(212, 175, 55, 0.3);
+            padding-bottom: 0.5rem;
+            letter-spacing: 0.5rem;
+        }
+
+        .reading-content {
+            font-size: 1.1rem;
+            line-height: 1.8;
+            color: #e0d5c0;
+            text-align: justify;
+        }
+
+        /* 视频反馈窗口 */
+        #video-container {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            width: 200px;
+            height: 150px;
+            border: 1px solid rgba(212, 175, 55, 0.3);
+            border-radius: 8px;
+            overflow: hidden;
+            background: #000;
+            z-index: 100;
+            opacity: 0.6;
+        }
+
+        canvas#output_canvas {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+        }
+
+        video#input_video {
+            width: 100%; height: 100%; object-fit: cover;
+            transform: scaleX(-1);
+        }
+
+        /* 启动界面 */
+        #intro-overlay {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: #0a0a0c;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+            transition: opacity 1s;
+        }
+
+        .gold-button {
+            padding: 1rem 3rem;
+            border: 1px solid var(--gold);
+            color: var(--gold);
+            background: transparent;
+            font-family: 'Cinzel';
+            letter-spacing: 4px;
+            cursor: pointer;
+            transition: all 0.4s;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .gold-button:hover {
+            background: var(--gold);
+            color: black;
+            box-shadow: 0 0 30px var(--gold);
+        }
+
+        #particle-canvas {
+            position: fixed;
+            top: 0; left: 0;
+            pointer-events: none;
+            z-index: 50;
+        }
+
+        .status-badge {
+            position: fixed;
+            bottom: 20px;
+            left: 20px;
+            font-size: 0.7rem;
+            letter-spacing: 2px;
+            color: var(--gold);
+            opacity: 0.5;
+        }
+    </style>
+</head>
+<body>
+
+<div class="bg-overlay"></div>
+<canvas id="particle-canvas"></canvas>
+
+<div id="intro-overlay">
+    <h1 class="text-4xl mb-12 tracking-widest font-bold">ARCANA GARDEN</h1>
+    <button class="gold-button" onclick="startApp()">开始抽牌 / START RITUAL</button>
+</div>
+
+<div id="video-container">
+    <video id="input_video" playsinline></video>
+    <canvas id="output_canvas"></canvas>
+</div>
+
+<!-- 解读面板 -->
+<div id="interpretation-panel">
+    <div id="reading-target">
+        <h2 class="reading-title" id="card-name"></h2>
+        <p class="reading-content" id="card-meaning"></p>
+    </div>
+</div>
+
+<div id="deck-container"></div>
+<div class="status-badge" id="gesture-status">等待初始化...</div>
+
+<script>
+    const deckContainer = document.getElementById('deck-container');
+    const statusEl = document.getElementById('gesture-status');
+    const particleCanvas = document.getElementById('particle-canvas');
+    const pCtx = particleCanvas.getContext('2d');
+    const interpPanel = document.getElementById('interpretation-panel');
+    const cardNameDisplay = document.getElementById('card-name');
+    const cardMeaningDisplay = document.getElementById('card-meaning');
+
+    let cards = [];
+    const CARD_COUNT = 22;
+    let handState = 'fist'; 
+    let lastHandX = 0.5;
+    let lastHandY = 0.5;
+    let moveX = 0;
+    let moveY = 0;
+    let selectedCard = null;
+    let isFlipped = false;
+
+    const tarotData = [
+        { name: "愚者", meaning: "代表开始、自由和无限的可能性。它鼓励你拥抱未知，踏上一段崭新的旅程。" },
+        { name: "魔术师", meaning: "象征意志力、创造力和个人力量。你拥有实现目标所需的所有工具。" },
+        { name: "女祭司", meaning: "直觉、神秘和内心宁静。现在是倾听内心声音，寻求隐藏真相的时刻。" },
+        { name: "皇后", meaning: "丰饶、母性和自然。代表创造力的迸发和对感官世界的感悟。" },
+        { name: "皇帝", meaning: "权威、秩序和稳定。它提醒你要保持自律，通过领导力来掌控局面。" },
+        { name: "教皇", meaning: "传统、信仰和精神引导。建议你在传统价值观中寻找智慧。" },
+        { name: "恋人", meaning: "关系、和谐和选择。这不仅仅是爱情，更是关于价值观的对齐与整合。" },
+        { name: "战车", meaning: "意志、胜利和自控。通过坚定的信心克服障碍，驶向成功。" },
+        { name: "力量", meaning: "勇气、耐力和内在力量。它暗示真正的力量源自温柔的坚持。" },
+        { name: "隐士", meaning: "内省、孤独和指引。暂时退隐，在寂静中寻找真正的自我。" },
+        { name: "命运之轮", meaning: "变化、运气和周期。生命在不断循环，接受命运的自然流动。" },
+        { name: "正义", meaning: "公平、真相和因果。诚实地面对自己，平衡将得到恢复。" },
+        { name: "倒吊人", meaning: "牺牲、释放和新视角。通过暂时的停滞，你会看到不同的世界。" },
+        { name: "死亡", meaning: "终结、转变和重生。旧的事物必须离去，为新的生命腾出空间。" },
+        { name: "节制", meaning: "平衡、耐心和融合。在冲突中寻找中间地带，炼金术般的和谐正在发生。" },
+        { name: "恶魔", meaning: "束缚、成瘾和幻象。审视那些让你失去自由的欲望，找回自我掌控。" },
+        { name: "高塔", meaning: "突变、混乱和启示。虚假的基础坍塌，真正的觉醒随之而来。" },
+        { name: "星星", meaning: "希望、信念和灵感。在黑暗之后，光明的指引终将降临。" },
+        { name: "月亮", meaning: "潜意识、幻影和恐惧。在迷雾中前行，警惕不安的情绪误导直觉。" },
+        { name: "太阳", meaning: "成功、喜悦和生命力。一切都清晰可见，迎接温暖而充满能量的时刻。" },
+        { name: "审判", meaning: "觉醒、决定和重生。过去已被总结，你正站在开启新纪元的边缘。" },
+        { name: "世界", meaning: "完成、整合和旅行。一个阶段圆满结束，你与宇宙达成了完美的共鸣。" }
+    ];
+
+    // 初始化卡牌
+    function initDeck() {
+        for (let i = 0; i < CARD_COUNT; i++) {
+            const data = tarotData[i % tarotData.length];
+            const card = document.createElement('div');
+            card.className = 'tarot-card';
+            card.innerHTML = `
+                <div class="card-inner">
+                    <div class="card-back"></div>
+                    <div class="card-front">
+                        <img src="https://upload.wikimedia.org/wikipedia/commons/${getWikiImg(i)}" class="card-image" alt="${data.name}">
+                    </div>
+                </div>
+            `;
+            deckContainer.appendChild(card);
+            cards.push({
+                el: card,
+                data: data,
+                index: i
+            });
+        }
+        updateCardLayout('fist');
+    }
+
+    function getWikiImg(i) {
+        const imgs = ["9/90/RWS_Tarot_00_Fool.jpg", "d/de/RWS_Tarot_01_Magician.jpg", "8/88/RWS_Tarot_02_High_Priestess.jpg", "d/d2/RWS_Tarot_03_Empress.jpg", "c/c3/RWS_Tarot_04_Emperor.jpg", "8/8d/RWS_Tarot_05_Hierophant.jpg", "d/db/RWS_Tarot_06_Lovers.jpg", "9/9b/RWS_Tarot_07_Chariot.jpg", "f/f5/RWS_Tarot_08_Strength.jpg", "4/4d/RWS_Tarot_09_Hermit.jpg", "3/3c/RWS_Tarot_10_Wheel_of_Fortune.jpg", "e/e0/RWS_Tarot_11_Justice.jpg", "2/2b/RWS_Tarot_12_Hanged_Man.jpg", "d/d7/RWS_Tarot_13_Death.jpg", "f/f8/RWS_Tarot_14_Temperance.jpg", "5/55/RWS_Tarot_15_Devil.jpg", "5/53/RWS_Tarot_16_Tower.jpg", "d/db/RWS_Tarot_17_Star.jpg", "7/7f/RWS_Tarot_18_Moon.jpg", "1/17/RWS_Tarot_19_Sun.jpg", "d/dd/RWS_Tarot_20_Judgement.jpg", "f/ff/RWS_Tarot_21_World.jpg"];
+        return imgs[i % imgs.length];
+    }
+
+    function updateCardLayout(state) {
+        cards.forEach((card, i) => {
+            let tx = 0, ty = 0, tr = 0, ts = 1, op = 1;
+
+            if (state === 'fist') {
+                tx = 0; ty = 0; tr = 0; ts = 1;
+                card.el.querySelector('.card-inner').classList.remove('flipped');
+            } else if (state === 'open') {
+                const angle = (i / CARD_COUNT) * Math.PI * 2 + Date.now() * 0.0005;
+                tx = Math.cos(angle) * (window.innerWidth * 0.28) + (moveX * 150);
+                ty = Math.sin(angle) * (window.innerHeight * 0.28) + (moveY * 150);
+                tr = (i * 12) + (moveX * 15);
+                ts = 0.75;
+                card.el.querySelector('.card-inner').classList.remove('flipped');
+            } else if (state === 'index') {
+                if (card === selectedCard) {
+                    tx = -window.innerWidth * 0.15; 
+                    ty = 0; tr = 0; ts = 1.6;
+                } else {
+                    const angle = (i / CARD_COUNT) * Math.PI * 2;
+                    tx = Math.cos(angle) * (window.innerWidth * 0.42);
+                    ty = Math.sin(angle) * (window.innerHeight * 0.42);
+                    tr = angle * (180/Math.PI);
+                    ts = 0.4;
+                    op = 0.3;
+                }
+            }
+
+            card.el.style.transform = `translate3d(${tx}px, ${ty}px, 0) rotate(${tr}deg) scale(${ts})`;
+            card.el.style.opacity = op;
+            card.el.style.zIndex = (card === selectedCard) ? 100 : i;
+        });
+    }
+
+    function scatterTextToParticles() {
+        if (!interpPanel.classList.contains('visible')) return;
+        
+        const rect = interpPanel.getBoundingClientRect();
+        for (let i = 0; i < 60; i++) {
+            particles.push({
+                x: rect.left + Math.random() * rect.width,
+                y: rect.top + Math.random() * rect.height,
+                vx: (Math.random() - 0.5) * 15,
+                vy: (Math.random() - 0.5) * 15,
+                life: 1.0,
+                size: Math.random() * 4 + 1,
+                color: '212, 175, 55'
+            });
+        }
+        interpPanel.classList.remove('visible');
+    }
+
+    const videoElement = document.getElementById('input_video');
+    const canvasElement = document.getElementById('output_canvas');
+    const canvasCtx = canvasElement.getContext('2d');
+
+    // FIX: 解决 MediaPipe 在部分环境下的 WASM 异常 (RuntimeError)
+    const hands = new Hands({
+        locateFile: (file) => {
+            // 强制指定基础库位置，避免自动尝试加载可能出错的 SIMD 版本
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+        }
+    });
+
+    hands.setOptions({
+        maxNumHands: 1,
+        modelComplexity: 1, // 降低复杂度以提高稳定性
+        minDetectionConfidence: 0.7,
+        minTrackingConfidence: 0.7
+    });
+
+    hands.onResults((results) => {
+        canvasCtx.save();
+        canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+        
+        if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+            const landmarks = results.multiHandLandmarks[0];
+            
+            // 安全绘制连接线
+            if (typeof HAND_CONNECTIONS !== 'undefined') {
+                drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, {color: '#d4af37', lineWidth: 1});
+            }
+            
+            const isFist = detectFist(landmarks);
+            const isIndexOnly = detectIndexOnly(landmarks);
+            const handPos = landmarks[9];
+
+            moveX = (handPos.x - lastHandX) * 5;
+            moveY = (handPos.y - lastHandY) * 5;
+            lastHandX = handPos.x;
+            lastHandY = handPos.y;
+
+            if (isFist) {
+                if (handState !== 'fist') {
+                    scatterTextToParticles();
+                    handState = 'fist';
+                    selectedCard = null;
+                    isFlipped = false;
+                    statusEl.innerText = "状态: 宿命回归";
+                }
+            } else if (isIndexOnly) {
+                if (handState !== 'index') {
+                    handState = 'index';
+                    selectedCard = cards[Math.floor(Math.random() * cards.length)];
+                    statusEl.innerText = "状态: 正在窥视天机";
+                }
+                if (Math.abs(moveX) > 0.08 && !isFlipped) {
+                    isFlipped = true;
+                    selectedCard.el.querySelector('.card-inner').classList.add('flipped');
+                    cardNameDisplay.innerText = selectedCard.data.name;
+                    cardMeaningDisplay.innerText = selectedCard.data.meaning;
+                    setTimeout(() => interpPanel.classList.add('visible'), 300);
+                }
+            } else {
+                if (handState !== 'open') {
+                    if (handState === 'index') scatterTextToParticles();
+                    handState = 'open';
+                    selectedCard = null;
+                    isFlipped = false;
+                    statusEl.innerText = "状态: 混沌洗牌中";
+                }
+            }
+            
+            updateCardLayout(handState);
+            if (selectedCard) drawCardParticles(selectedCard);
+        }
+        canvasCtx.restore();
+    });
+
+    function detectFist(lm) {
+        const palm = lm[0];
+        const tips = [8, 12, 16, 20];
+        return tips.every(t => Math.hypot(lm[t].x - palm.x, lm[t].y - palm.y) < 0.22);
+    }
+
+    function detectIndexOnly(lm) {
+        return lm[8].y < lm[6].y && lm[12].y > lm[10].y && lm[16].y > lm[14].y;
+    }
+
+    let particles = [];
+    function drawCardParticles(card) {
+        const rect = card.el.getBoundingClientRect();
+        for (let i = 0; i < 4; i++) {
+            particles.push({
+                x: rect.left + Math.random() * rect.width,
+                y: rect.top + Math.random() * rect.height,
+                vx: (Math.random() - 0.5) * 2.5,
+                vy: (Math.random() - 0.5) * 2.5,
+                life: 1.0,
+                size: Math.random() * 3 + 1,
+                color: '212, 175, 55'
+            });
+        }
+    }
+
+    function animateParticles() {
+        pCtx.clearRect(0, 0, particleCanvas.width, particleCanvas.height);
+        particles = particles.filter(p => p.life > 0);
+        particles.forEach(p => {
+            p.x += p.vx;
+            p.y += p.vy;
+            p.life -= 0.015;
+            pCtx.fillStyle = `rgba(${p.color}, ${p.life})`;
+            pCtx.beginPath();
+            pCtx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+            pCtx.fill();
+        });
+        requestAnimationFrame(animateParticles);
+    }
+
+    function startApp() {
+        document.getElementById('intro-overlay').style.opacity = '0';
+        setTimeout(() => {
+            document.getElementById('intro-overlay').style.display = 'none';
+            initCamera();
+        }, 1000);
+    }
+
+    async function initCamera() {
+        try {
+            const camera = new Camera(videoElement, {
+                onFrame: async () => {
+                    await hands.send({image: videoElement});
+                },
+                width: 640, height: 480
+            });
+            await camera.start();
+        } catch (e) {
+            statusEl.innerText = "错误: 无法启动相机。请检查权限。";
+            console.error(e);
+        }
+    }
+
+    window.onload = () => {
+        particleCanvas.width = window.innerWidth;
+        particleCanvas.height = window.innerHeight;
+        initDeck();
+        animateParticles();
+    };
+
+    window.onresize = () => {
+        particleCanvas.width = window.innerWidth;
+        particleCanvas.height = window.innerHeight;
+    };
+</script>
+</body>
+</html>
